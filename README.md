@@ -1,6 +1,6 @@
 # @sota-io/mcp
 
-MCP server for [sota.io](https://sota.io) — deploy web apps via AI agents.
+MCP server for [sota.io](https://sota.io): deploy web apps via AI agents.
 
 [![npm version](https://img.shields.io/npm/v/@sota-io/mcp)](https://www.npmjs.com/package/@sota-io/mcp)
 [![npm downloads](https://img.shields.io/npm/dm/@sota-io/mcp)](https://www.npmjs.com/package/@sota-io/mcp)
@@ -11,11 +11,11 @@ MCP server for [sota.io](https://sota.io) — deploy web apps via AI agents.
 
 Since v1.4.0 this package ships **two transports**:
 
-- **`sota-mcp`** (stdio, default) — for Claude Code, Cursor, Windsurf, and any
+- **`sota-mcp`** (stdio, default): for Claude Code, Cursor, Windsurf, and any
   MCP client that spawns a local process. Pass your `SOTA_API_KEY` via env var.
-- **`sota-mcp-http`** (Streamable HTTP) — for self-hosting the remote endpoint
+- **`sota-mcp-http`** (Streamable HTTP): for self-hosting the remote endpoint
   that powers `mcp.sota.io` (used by Claude Desktop and Claude.ai web). Reads
-  `SUPABASE_JWT_SECRET`, `DATABASE_URL`, etc. — most users do not need this;
+  `SUPABASE_JWT_SECRET`, `DATABASE_URL`, etc.; most users do not need this;
   it's the same code that runs on `mcp.sota.io` if you want to host your own.
 
 Most users want the stdio transport.
@@ -23,17 +23,17 @@ Most users want the stdio transport.
 ## One-click install for Claude Desktop / Claude.ai web
 
 If you use Claude Desktop or Claude.ai (Pro / Max / Team / Enterprise plan),
-the easiest install is **not** this npm package — it's the hosted remote
+the easiest install is **not** this npm package: it's the hosted remote
 endpoint at `mcp.sota.io`. Click here:
 
 [**Add to Claude →**](https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=sota.io&connectorUrl=https%3A%2F%2Fmcp.sota.io%2Fmcp)
 
 OAuth handles auth. New users can sign up entirely inside Claude via the
-`create_account` tool — no browser tab switch.
+`create_account` tool, no browser tab switch.
 
 See [https://sota.io/docs/integrations/claude](https://sota.io/docs/integrations/claude).
 
-## Quick Start (stdio — Claude Code, Cursor, Windsurf, …)
+## Quick Start (stdio: Claude Code, Cursor, Windsurf, …)
 
 1. Get an API key from [sota.io/dashboard/settings](https://sota.io/dashboard/settings)
 2. [Configure your IDE](#configuration)
@@ -41,7 +41,7 @@ See [https://sota.io/docs/integrations/claude](https://sota.io/docs/integrations
 
 ## Installation
 
-**No install needed** — run directly with npx:
+**No install needed**: run directly with npx:
 
 ```bash
 npx -y @sota-io/mcp
@@ -167,6 +167,7 @@ Edit `~/.codeium/windsurf/mcp_config.json`:
 | `get-env` | List environment variables (masked) | `project_id`, `key?`, `reveal?`, `include_managed?` |
 | `rollback` | Rollback to previous deployment | `project_id` |
 | `get-status` | Get deployment status, optionally wait | `project_id`, `wait_for?`, `deployment_id?`, `max_wait_seconds?` |
+| `get-connectors` | Connector status of a sota Enterprise app (being rolled out) | `project_id` |
 | `list-projects` | List all projects | *(none)* |
 | `create-project` | Create a new project | `name` |
 | `delete-project` | Delete a project permanently | `project_id` |
@@ -268,7 +269,7 @@ Rollback a project to its previous deployment. This swaps the container image wi
 
 ### `get-status`
 
-Get the current deployment status for a project, including URL, the reason of a failure and recent deployment history. `wait_for: "finished"` waits on the server (bounded) until the deployment is running, failed or stopped.
+Get the current deployment status for a project, including URL, the reason of a failure and recent deployment history. `wait_for: "finished"` waits on the server (bounded) until the deployment is running, failed or stopped. For a sota Enterprise app it also names how people reach the app ("Access: company sign-in", "Access: password" or "Access: company sign-in or password"); it never shows a password. Docs: https://sota.io/docs/enterprise/app-password
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
@@ -279,6 +280,18 @@ Get the current deployment status for a project, including URL, the reason of a 
 
 ```
 "What's the status of my sota.io deployment?"
+```
+
+### `get-connectors`
+
+sota Enterprise only; connectors are being rolled out and are not available yet. What an app's `sota.connectors.json` asks for, what the owner allowed for the app, and the steps the owner or an admin still has to take in the dashboard. Read-only. Docs: https://sota.io/docs/enterprise/connectors
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `project_id` | string | Yes | Project ID |
+
+```
+"Has the owner allowed the connectors my app needs yet?"
 ```
 
 ### `list-projects`
@@ -370,7 +383,7 @@ Remove a custom domain from a project.
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
-| `SOTA_API_KEY` | Yes | — | API key with `sota_` prefix. Create at [sota.io/dashboard/settings](https://sota.io/dashboard/settings) |
+| `SOTA_API_KEY` | Yes | none | API key with `sota_` prefix. Create at [sota.io/dashboard/settings](https://sota.io/dashboard/settings) |
 | `SOTA_API_URL` | No | `https://api.sota.io` | API base URL |
 
 ## Troubleshooting
@@ -406,7 +419,7 @@ Then update your MCP config to use the absolute path:
 
 **Problem:** The API key is not set in your MCP configuration.
 
-**Fix:** Add the `env` block to your MCP server config. Shell environment variables do **not** automatically pass to MCP servers — the `env` block in the config is required:
+**Fix:** Add the `env` block to your MCP server config. Shell environment variables do **not** automatically pass to MCP servers: the `env` block in the config is required:
 
 ```json
 {

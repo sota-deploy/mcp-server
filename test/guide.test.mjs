@@ -21,6 +21,7 @@ const { registerRollbackTool } = await import('../dist/tools/rollback.js');
 const { registerRedeployTool } = await import('../dist/tools/redeploy.js');
 const { registerStatusTool } = await import('../dist/tools/status.js');
 const { registerDomainTools } = await import('../dist/tools/domains.js');
+const { registerConnectorsTool } = await import('../dist/tools/connectors.js');
 const { accountReader } = await import('../dist/lib/account.js');
 const { isIgnored } = await import('../dist/lib/ignore.js');
 const { archiveDirectoryWithReport, archiveFromGitUrl } = await import('../dist/lib/archive-builder.js');
@@ -37,6 +38,7 @@ const ENTERPRISE = {
     app_limit: 10,
     apps_used: 0,
     server_status: 'active',
+    outgoing_ipv4: '203.0.113.7',
     sign_in_state: 'saved_untested',
     users_and_access_url: 'https://sota.io/dashboard/enterprise/users',
     sign_in_setup_url: 'https://sota.io/dashboard/enterprise/sign-in',
@@ -81,9 +83,23 @@ test('get-account: Enterprise facts, contract and next steps', () => {
     'https://sota.io/dashboard/enterprise/users', 'not tested yet']) {
     assert.ok(out.includes(s), `missing ${s}`);
   }
-  for (const line of [...guide.BUILD_CONTRACT, ...guide.ENTERPRISE_CONTRACT, ...guide.ENTERPRISE_ACCESS_STEPS]) {
+  for (const line of [...guide.BUILD_CONTRACT, ...guide.ENTERPRISE_CONTRACT, ...guide.ENTERPRISE_ACCESS_STEPS, ...guide.NETWORK_FACTS]) {
     assert.ok(out.includes(line), `missing contract line: ${line.slice(0, 60)}`);
   }
+});
+
+test('get-account: the outgoing IP of the company server (Phase 109-01)', () => {
+  assert.ok(renderAccount(ENTERPRISE).includes('Outgoing IP: 203.0.113.7 '), 'missing outgoing IP');
+  const old = renderAccount({ ...ENTERPRISE, enterprise: { ...ENTERPRISE.enterprise, outgoing_ipv4: undefined } });
+  assert.ok(old.includes('Outgoing IP: not available from this API version'), 'older API: no fallback text');
+  const none = renderAccount({ ...ENTERPRISE, enterprise: { ...ENTERPRISE.enterprise, outgoing_ipv4: '' } });
+  assert.ok(none.includes('Outgoing IP: unknown right now (the server has no public IPv4 on record)'), 'no public IPv4: wrong text');
+  assert.ok(!none.includes('this API version'), 'no public IPv4 is not an old API');
+  const ord = renderAccount(ORDINARY);
+  assert.ok(!/^Outgoing IP: /m.test(ord), 'an ordinary account names no outgoing IP');
+  for (const line of guide.NETWORK_FACTS) assert.ok(ord.includes(line), 'ordinary account lacks the network facts');
+  assert.ok(guide.SERVER_INSTRUCTIONS.includes('Network:'), 'server instructions lack the network line');
+  assert.ok(guide.enterpriseChecklist().includes('## Network'), 'checklist lacks the network section');
 });
 
 test('get-account: a team member sees the account they act for and their role', () => {
@@ -488,8 +504,42 @@ test('accountReader aborts after its timeout', async () => {
 const DOCS_PAGE = new URL('../../web/src/app/docs/enterprise/build-with-ai/page.mdx', import.meta.url);
 test('docs page and tool text state the same contract', { skip: !existsSync(DOCS_PAGE) && 'no web/ checkout' }, () => {
   const page = readFileSync(DOCS_PAGE, 'utf8');
-  for (const line of [...guide.BUILD_CONTRACT, ...guide.ENTERPRISE_CONTRACT, ...guide.ENTERPRISE_ACCESS_STEPS]) {
+  for (const line of [...guide.BUILD_CONTRACT, ...guide.ENTERPRISE_CONTRACT, ...guide.ENTERPRISE_ACCESS_STEPS, ...guide.CONNECTOR_CONTRACT, ...guide.MODEL_RULES]) {
     assert.ok(page.includes(line), `docs page lacks: ${line.slice(0, 80)}`);
+  }
+});
+
+// Phase 110-06: the language model rules are on the page word for word, each
+// as its own bullet, and keep angle brackets inside backticks (MDX).
+test('docs page states every MODEL_RULES line as a bullet', { skip: !existsSync(DOCS_PAGE) && 'no web/ checkout' }, () => {
+  const page = readFileSync(DOCS_PAGE, 'utf8');
+  assert.equal(guide.MODEL_RULES.length, 7);
+  for (const line of guide.MODEL_RULES) {
+    assert.ok(page.includes(`\n- ${line}\n`), `docs page lacks the bullet: ${line.slice(0, 80)}`);
+    assert.ok(!/[<>{}]/.test(line.replace(/`[^`]*`/g, '')), `a rule line has an angle bracket outside backticks: ${line.slice(0, 80)}`);
+  }
+});
+
+// The connectors page names the same URLs, file and script the guide does.
+const CONNECTORS_PAGE = new URL('../../web/src/app/docs/enterprise/connectors/page.mdx', import.meta.url);
+test('connectors docs page states the facts of the guide', { skip: !existsSync(CONNECTORS_PAGE) && 'no web/ checkout' }, () => {
+  const page = readFileSync(CONNECTORS_PAGE, 'utf8');
+  for (const s of ['https://connect.sota.io/oauth/callback', 'https://connect.sota.io/oauth/client-metadata.json', 'sota.connectors.json',
+    '<script src="/.sota/claude.js"></script>', '/.sota/connect/my', 'connect.<label>.sota.io', 'not_in_manifest', 'consent_required',
+    'server_not_connected', 'needs_reauth', 'rate_limited', 'blocked_by_policy', 'capability_disabled']) {
+    assert.ok(page.includes(s), `connectors page lacks: ${s}`);
+  }
+  for (const line of guide.CONNECTOR_CONTRACT) {
+    assert.ok(page.includes(line), `connectors page lacks the guide line: ${line.slice(0, 80)}`);
+  }
+});
+
+// The network docs page states the network facts word for word.
+const NETWORK_PAGE = new URL('../../web/src/app/docs/enterprise/network/page.mdx', import.meta.url);
+test('network docs page and tool text state the same facts', { skip: !existsSync(NETWORK_PAGE) && 'no web/ checkout' }, () => {
+  const page = readFileSync(NETWORK_PAGE, 'utf8');
+  for (const line of guide.NETWORK_FACTS) {
+    assert.ok(page.includes(line), `network page lacks: ${line.slice(0, 80)}`);
   }
 });
 
@@ -507,11 +557,13 @@ test('MCP tools page lists every stdio tool', { skip: !existsSync(TOOLS_PAGE) &&
     registerRollbackTool(s, sota);
     registerRedeployTool(s, sota);
     registerStatusTool(s, sota);
+    registerConnectorsTool(s, async () => null);
     registerDomainTools(s, sota);
   });
   try {
     const { tools } = await client.listTools();
     assert.ok(tools.some((t) => t.name === 'redeploy'));
+    assert.ok(tools.some((t) => t.name === 'get-connectors'));
     const count = page.match(/exposes (\d+) tools/);
     assert.equal(Number(count?.[1]), tools.length, 'tool count in the intro');
     for (const t of tools) {

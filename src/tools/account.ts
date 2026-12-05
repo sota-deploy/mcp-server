@@ -1,10 +1,15 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Account, AccountReader } from '../lib/account.js';
+import { tryReadAccount } from '../lib/account.js';
+import { accountModelsSection } from '../lib/models.js';
 import {
   BUILD_CONTRACT,
+  CONNECTOR_CONTRACT,
   DOCS,
   ENTERPRISE_ACCESS_STEPS,
   ENTERPRISE_CONTRACT,
+  MODEL_RULES,
+  NETWORK_FACTS,
   bullets,
   enterpriseChecklist,
   numbered,
@@ -92,20 +97,43 @@ export function renderAccount(account: Account | null): string {
           `Company label: ${ent.customer_label}`,
           `App URLs: https://${ent.app_host_pattern} (a project named "app" gets the slug "${ent.customer_label}-app")`,
           `Apps: ${ent.apps_used ?? 'unknown'} of ${ent.app_limit}, all on the company's own server (status: ${ent.server_status || 'unknown'})`,
+          ent.outgoing_ipv4
+            ? `Outgoing IP: ${ent.outgoing_ipv4} (every outgoing connection of the apps comes from this address; a company firewall allows it to let apps reach internal systems)`
+            : ent.outgoing_ipv4 === undefined
+              ? 'Outgoing IP: not available from this API version (the owner sees it on the Enterprise page of the dashboard)'
+              : 'Outgoing IP: unknown right now (the server has no public IPv4 on record); ask the sota team before planning a firewall rule',
           `Sign-in connection (Microsoft 365): ${SIGN_IN_STATE_TEXT[ent.sign_in_state] ?? ent.sign_in_state}`,
           `Users & access (owner, dashboard only): ${ent.users_and_access_url}`,
+          'Password per app: instead of the company sign-in, the owner or an admin can protect an app with one shared password in the sota dashboard (the app\'s Access tab), for example to show it before the sign-in connection is set up. get-status names an app\'s access mode. MCP cannot set or read the password: never ask for it in the chat.',
         ].join('\n'),
       );
     } else {
       parts.push('# Not an Enterprise account\nApps are public at https://<slug>.sota.io; build your own login if the app needs one.');
     }
+    // Phase 110-06: only when the account answer says models_enabled.
+    const models = accountModelsSection(account);
+    if (models) parts.push(models);
   }
   parts.push(`# Build contract (every app)\n${bullets(BUILD_CONTRACT)}`);
   if (!account || account.enterprise) {
     parts.push(`# Enterprise contract\n${bullets(ENTERPRISE_CONTRACT)}`);
     parts.push(`# After the deploy: who can open the app\n${numbered(ENTERPRISE_ACCESS_STEPS)}`);
   }
-  parts.push(`Docs: ${DOCS.buildWithAi} · identity headers ${DOCS.identity} · limits ${DOCS.limits}`);
+  parts.push(`# Network (outgoing, incoming, company systems)\n${bullets(NETWORK_FACTS)}`);
+  if (account?.connectors_enabled === true) {
+    parts.push(`# Artifacts with connectors (from claude.ai to a sota app)\n${bullets(CONNECTOR_CONTRACT)}`);
+  } else if (account?.enterprise) {
+    parts.push(
+      '# Connectors\nNot switched on yet (sota is rolling them out). A claude.ai artifact that calls window.claude.use("mcp") cannot reach its connectors on sota yet: tell the human, and keep the artifact\'s behaviour without connectors.',
+    );
+  }
+  const models = account?.models_enabled === true;
+  if (models) {
+    parts.push(`# Language models: rules (the company's own provider keys)\n${bullets(MODEL_RULES)}`);
+  }
+  parts.push(
+    `Docs: ${DOCS.buildWithAi} · identity headers ${DOCS.identity} · network ${DOCS.network} · limits ${DOCS.limits}${account?.enterprise ? ` · password per app ${DOCS.appPassword}` : ''}${account?.connectors_enabled === true ? ` · connectors ${DOCS.connectors}` : ''}${models ? ` · models ${DOCS.models}` : ''}`,
+  );
   return parts.join('\n\n');
 }
 
@@ -115,7 +143,7 @@ export function registerAccountTool(server: McpServer, readAccount: AccountReade
     {
       title: 'Show account and limits',
       description:
-        'Call this FIRST, before writing or deploying code. Returns the signed-in sota.io account: plan limits (projects, databases, memory per app, upload size), whether it is a sota Enterprise account (company label, app URL scheme https://<app>.<label>.sota.io, own server, sign-in connection status, the dashboard page where the owner grants access) and the build contract the app must follow: one container, PORT, health gate, database through PgBouncer, upload rules, and for Enterprise the identity headers, fail-closed rule, health-without-identity rule and what the human must do before anyone can open the app. Read-only.',
+        'Call this FIRST, before writing or deploying code. Returns the signed-in sota.io account: plan limits (projects, databases, memory per app, upload size), whether it is a sota Enterprise account (company label, app URL scheme https://<app>.<label>.sota.io, own server, sign-in connection status, the dashboard page where the owner grants access) and the build contract the app must follow: one container, PORT, health gate, database through PgBouncer, upload rules, and for Enterprise the identity headers, fail-closed rule, health-without-identity rule and what the human must do before anyone can open the app, plus the network facts (outgoing IP of the company server, ports, DNS, WebSockets, timeouts, reaching company systems), and, once connectors are switched on (connectors_enabled), how a claude.ai artifact that uses connectors becomes a sota app (/.sota/claude.js, sota.connectors.json), and, once model connections are switched on (models_enabled), the language model connections the company stored (provider, default model, the environment variable names every app gets; never a key) with the rules for using them. Read-only.',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async () => {
@@ -137,25 +165,32 @@ export function registerAccountTool(server: McpServer, readAccount: AccountReade
   );
 }
 
-/** Static checklist prompt; needs no account and no API call. */
-export function registerChecklistPrompt(server: McpServer) {
+/**
+ * Checklist prompt. With readAccount it adds the "from artifact to sota app"
+ * rules when the account answer says connectors_enabled (best effort: a failed or slow
+ * read gives the checklist without them).
+ */
+export function registerChecklistPrompt(server: McpServer, readAccount?: AccountReader) {
   server.registerPrompt(
     'enterprise-app-checklist',
     {
       title: 'Enterprise app checklist',
       description:
-        'The rules an app must follow to deploy and behave correctly on sota.io, including sota Enterprise (company sign-in, identity headers, health without identity, who can open the app).',
+        'The rules an app must follow to deploy and behave correctly on sota.io, including sota Enterprise (company sign-in, identity headers, health without identity, who can open the app) and, once connectors are switched on, how a claude.ai artifact with connectors becomes a sota app, and, once model connections are switched on, how an app uses the company\'s own provider keys.',
     },
-    () => ({
-      messages: [
-        {
-          role: 'user' as const,
-          content: {
-            type: 'text' as const,
-            text: `${enterpriseChecklist()}\n\nFollow this checklist for the app we build. Call get-account first to learn this account's label and limits.`,
+    async () => {
+      const account = await tryReadAccount(readAccount);
+      return {
+        messages: [
+          {
+            role: 'user' as const,
+            content: {
+              type: 'text' as const,
+              text: `${enterpriseChecklist({ connectors: account?.connectors_enabled === true, models: account?.models_enabled === true })}\n\nFollow this checklist for the app we build. Call get-account first to learn this account's label and limits.`,
+            },
           },
-        },
-      ],
-    }),
+        ],
+      };
+    },
   );
 }

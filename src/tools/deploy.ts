@@ -28,6 +28,10 @@ import { HOSTED_FILES_ONLY_HINT } from '../lib/hosted-guard.js';
 import { type AccountReader, LOOKUP_TIMEOUT_MS, settleWithin, tryReadAccount } from '../lib/account.js';
 import { projectUrl } from '../lib/project-url.js';
 import { enterpriseNextSteps } from './account.js';
+import { type ConnectorsReader, connectorsBlock, tryReadConnectors } from '../lib/connectors.js';
+import { type ModelsReader, modelsBlock, tryReadModels } from '../lib/models.js';
+import { type EnterpriseAccess, accessLine } from '../lib/app-access.js';
+import { PASSWORD_VISITOR_RULE } from '../lib/guide.js';
 
 export interface DeployToolOptions {
   /**
@@ -43,6 +47,18 @@ export interface DeployToolOptions {
    * agent what the human must do before anyone can open the app.
    */
   readAccount?: AccountReader;
+  /**
+   * Reads the app's connector status (sota Enterprise, Phase 109-11); after
+   * a finished wait the result lists what sota.connectors.json asks for and
+   * what the owner still has to allow. A 404 (switch off) adds nothing.
+   */
+  getProjectConnectors?: ConnectorsReader;
+  /**
+   * Reads what the app gets from the account's model connections (Phase
+   * 110-06); after a finished wait on an account whose answer says
+   * models_enabled, the result has the Models block. A 404 adds nothing.
+   */
+  getProjectModels?: ModelsReader;
   /** Bound for the account and project lookups after the upload (default 3 s). */
   lookupTimeoutMs?: number;
   /** Test hook: pause between two status reads while waiting. */
@@ -98,11 +114,16 @@ const OUTRO = `BEFORE the first deploy, call get-account: it says whether this i
 - Listen on 0.0.0.0 and the PORT environment variable: 8080 for auto-detected frameworks, the EXPOSE port of a Dockerfile.
 - Health gate: sota calls GET /health inside the container (GET / when /health answers 404) WITHOUT identity headers; it must answer 2xx or 3xx within 60 seconds, otherwise the deploy fails and the previous version keeps running.
 - One container, one web process, no persistent disk (files are lost on every deploy), no second service.
-- sota Enterprise: never build a login; read the X-Sota-Access-* headers and fail closed without them, EXCEPT GET /health (200) and GET / (2xx/3xx, no data), which the health gate and the edge check call without identity. An app answering 401 on / is marked down.
+- sota Enterprise: never build a login; read the X-Sota-Access-* headers and fail closed without them, EXCEPT the health path GET /health, which must answer 2xx (best 200) directly, without a redirect and with no data: the health gate and then the edge check (the path on which the gate got a direct 2xx, otherwise /) call it without identity. A 3xx there passes the deploy, but the edge then checks /, which fails closed: the app is marked down. Every other path follows the fail-closed rule (and the password-visitor rule below).
+- sota Enterprise app protected with a shared password (the owner or an admin sets it in the dashboard; MCP cannot set or read it): ${PASSWORD_VISITOR_RULE} Do not answer 401 to a password visitor only because X-Sota-Access-User-Id is missing.
 
 The first deploy creates a PostgreSQL 17 database and injects DATABASE_URL (through PgBouncer in transaction mode: no LISTEN/NOTIFY, no session SET or session advisory locks; driver settings such as psycopg prepare_threshold=None, asyncpg statement_cache_size=0, postgres.js prepare: false, pgx default_query_exec_mode=exec, Prisma ?pgbouncer=true are in get-account) plus PGHOST, PGPORT, PGUSER, PGPASSWORD and PGDATABASE. Run migrations at start.
 
-After the upload this tool waits on the server until the deployment is running or failed (wait, default true; at most max_wait_seconds, default ${DEFAULT_WAIT_SECONDS}, max ${MAX_WAIT_SECONDS}, so the call stays inside client time limits). If the build takes longer, the result says so: call get-status with wait_for: "finished" (it waits again), do not poll in a loop. On failed, the result shows the reason (the HTTP status the app answered on its health path, or that nothing answered) and get-logs the build log. To apply changed environment variables without new code, use redeploy. Blue-green: the old container keeps serving until the new one passes the health gate. .git/, node_modules/, .DS_Store and the local/secret env files .env, .env.local, .env.*.local and .envrc (any directory, any case) are excluded from the archive; set runtime secrets with set-env instead. .env.production is kept (set-env values are not available at build time): put public build-time values such as NEXT_PUBLIC_* there, never secrets.`;
+After the upload this tool waits on the server until the deployment is running or failed (wait, default true; at most max_wait_seconds, default ${DEFAULT_WAIT_SECONDS}, max ${MAX_WAIT_SECONDS}, so the call stays inside client time limits). If the build takes longer, the result says so: call get-status with wait_for: "finished" (it waits again), do not poll in a loop. On failed, the result shows the reason (the HTTP status the app answered on its health path, or that nothing answered) and get-logs the build log. To apply changed environment variables without new code, use redeploy. Blue-green: the old container keeps serving until the new one passes the health gate. .git/, node_modules/, .DS_Store and the local/secret env files .env, .env.local, .env.*.local and .envrc (any directory, any case) are excluded from the archive; set runtime secrets with set-env instead. .env.production is kept (set-env values are not available at build time): put public build-time values such as NEXT_PUBLIC_* there, never secrets.
+
+sota Enterprise with connectors on (get-account says so): a claude.ai artifact that uses connectors keeps its page, loads /.sota/claude.js and carries sota.connectors.json at the project root, naming the connectors and tools it calls. The file asks; it never grants anything. After a finished wait the result lists what the app asks for, what is allowed and what the owner or an admin still has to allow in the dashboard (tell the human; MCP cannot allow connectors).
+
+sota Enterprise with model connections (get-account lists them): the app gets the company's provider keys from the account as environment variables at deploy; never ask the user for a provider key and never put one into a file. After a finished wait the result lists the variable names the app got (values are never shown).`;
 
 const FILES_DESCRIPTION =
   `Map of relative file paths to content: a string (UTF-8 text) or { content, encoding: "base64" } for a binary file such as an image. At most ${MAX_INLINE_FILES} files and ${MAX_INLINE_TOTAL_BYTES / 1024 / 1024} MB decoded. Use when generating an app inline (e.g. from a Claude.ai web conversation). Include a framework manifest so auto-detection works.`;
@@ -179,6 +200,8 @@ async function uploadArchive(
   const accountLookup = tryReadAccount(options.readAccount, timeoutMs);
 
   const tail: string[] = [];
+  let waitedFinished = false;
+  let finishedStatus: string | undefined;
   if (waitArgs.wait === false) {
     tail.push(
       '',
@@ -197,6 +220,8 @@ async function uploadArchive(
       });
       const current: DeploymentLike = waited.deployment ?? (deployment as unknown as DeploymentLike);
       tail.push('', ...deploymentLines(current, waited.finished ? 'Result:' : 'Status now:'));
+      waitedFinished = waited.finished;
+      finishedStatus = current.status as string | undefined;
       if (!waited.finished) {
         tail.push('', stillRunningHint(current.status, Date.now() - waitArgs.startedAt), `retry_after_seconds: ${RETRY_AFTER_SECONDS}`);
       } else if (current.status === 'failed') {
@@ -212,6 +237,26 @@ async function uploadArchive(
   }
 
   const [project, account] = await Promise.all([projectLookup, accountLookup]);
+  // After a finished wait, on an Enterprise account (or for a member of one,
+  // whose get-account describes their own account): what the app's
+  // sota.connectors.json asks for and what the owner still has to allow
+  // (the proposal is recorded before the build, so it is there by now). The
+  // API answers enabled false for an ordinary app, which prints nothing.
+  // Review N7: each only while the platform has the feature on (otherwise
+  // the API's route does not exist and the request is wasted).
+  const [connectorStatus, modelView] = await Promise.all([
+    waitedFinished && account?.connectors_enabled === true
+      ? tryReadConnectors(options.getProjectConnectors, projectId, timeoutMs)
+      : Promise.resolve(undefined),
+    // Phase 110-06: the variables the app got from the account's model connections.
+    waitedFinished && account?.models_enabled === true
+      ? tryReadModels(options.getProjectModels, projectId, timeoutMs)
+      : Promise.resolve(undefined),
+  ]);
+  const connectors = connectorStatus === undefined ? '' : connectorsBlock(connectorStatus, deployment.id);
+  // Review 3: after a failed deploy the view describes the previous
+  // deployment; the block then does not say "call redeploy".
+  const models = modelsBlock(modelView, { deploymentStatus: finishedStatus });
   const appUrl = project ? projectUrl(project) : undefined;
   const lines = [
     `Deployment started (${modeDescription}):`,
@@ -219,8 +264,14 @@ async function uploadArchive(
     `  Status: ${deployment.status}`,
     `  App URL: ${appUrl ?? deployment.url ?? 'pending'}`,
   ];
+  // Phase 111-07: the access mode of an Enterprise app (the project read
+  // carries it only while password protection is switched on).
+  const access = accessLine(project as { enterprise_access?: EnterpriseAccess } | undefined);
+  if (access) lines.push(`  ${access}`);
   if (note) lines.push('', note);
   lines.push(...tail);
+  if (connectors) lines.push('', connectors);
+  if (models) lines.push('', models);
   if (account?.enterprise) {
     lines.push('', enterpriseNextSteps(account, appUrl));
   }

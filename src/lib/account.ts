@@ -6,6 +6,8 @@
  * a later SDK release moves it into SotaClient.getAccount().
  */
 
+import type { AccountModels } from './models.js';
+
 export interface AccountPlan {
   name: string;
   max_projects: number;
@@ -34,6 +36,8 @@ export interface EnterpriseSummary {
   /** null when the API could not read the app list. */
   apps_used: number | null;
   server_status: string;
+  /** Public IPv4 of the company's server, the source of every outgoing connection (Phase 109-01); "" or absent when unknown. */
+  outgoing_ipv4?: string;
   /** not_set_up | saved_untested | verified | unknown */
   sign_in_state: string;
   users_and_access_url: string;
@@ -66,6 +70,18 @@ export interface Account {
   memberships?: AccountMembership[];
   /** Set when the request used a team key (expires 90 days after creation). */
   team_key_expires_at?: string;
+  /**
+   * Phase 109-11: connectors are switched on and the person owns or is a
+   * member of a sota Enterprise account (absent on older APIs: false).
+   */
+  connectors_enabled?: boolean;
+  /**
+   * Phase 110-06: model connections are switched on and the account this
+   * answer describes is sota Enterprise (absent on older APIs: false).
+   */
+  models_enabled?: boolean;
+  /** The account's model connections (only with models_enabled; absent when they could not be read). Never a key. */
+  models?: AccountModels;
 }
 
 /** Reads the account; null when the API has no /v1/account (older API). */

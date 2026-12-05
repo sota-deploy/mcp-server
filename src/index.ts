@@ -40,6 +40,9 @@ import { registerAccountTool, registerChecklistPrompt } from './tools/account.js
 import { registerSourceTools } from './tools/source.js';
 import { sourceApi } from './lib/source-api.js';
 import { accountReader } from './lib/account.js';
+import { connectorsReader } from './lib/connectors.js';
+import { modelsReader } from './lib/models.js';
+import { registerConnectorsTool } from './tools/connectors.js';
 import { SERVER_INSTRUCTIONS } from './lib/guide.js';
 import { PACKAGE_VERSION } from './lib/version.js';
 
@@ -66,15 +69,19 @@ async function main() {
   );
 
   // Register all tools
+  const getProjectConnectors = connectorsReader(apiURL, apiKey);
+  const getProjectModels = modelsReader(apiURL, apiKey);
+
   registerAccountTool(server, readAccount);
-  registerChecklistPrompt(server);
+  registerChecklistPrompt(server, readAccount);
   registerProjectTools(server, client, { readAccount });
-  registerDeployTool(server, client, { readAccount });
+  registerDeployTool(server, client, { readAccount, getProjectConnectors, getProjectModels });
   registerLogsTool(server, client);
-  registerEnvTools(server, client);
+  registerEnvTools(server, client, { getProjectModels });
   registerRollbackTool(server, client);
   registerRedeployTool(server, client);
-  registerStatusTool(server, client);
+  registerStatusTool(server, client, { getProjectConnectors, getProjectModels });
+  registerConnectorsTool(server, getProjectConnectors);
   registerSourceTools(server, sourceApi(apiURL, apiKey));
   registerDomainTools(server, client);
 

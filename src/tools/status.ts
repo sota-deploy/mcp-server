@@ -12,12 +12,32 @@ import {
   waitBudgetMs,
   waitForDeployment,
 } from '../lib/wait.js';
+import { type ConnectorsReader, connectorsBlock, tryReadConnectors } from '../lib/connectors.js';
+import { type ModelsReader, modelsBlock, tryReadModels } from '../lib/models.js';
+import { LOOKUP_TIMEOUT_MS, settleWithin } from '../lib/account.js';
+import { type EnterpriseAccess, accessLine } from '../lib/app-access.js';
 
 export interface StatusToolOptions {
   /** Test hook: pause between two status reads while waiting. */
   pollIntervalMs?: number;
   /** Test hook: bound of one status read. */
   readTimeoutMs?: number;
+  /**
+   * Reads the app's connector status (sota Enterprise, Phase 109-11): the
+   * result then lists what the app asks for, what is allowed and what the
+   * owner still has to do. Absent, a 404 (switch off) or a failed read: no
+   * Connectors block, never an error.
+   */
+  getProjectConnectors?: ConnectorsReader;
+  /**
+   * Reads what the app gets from the account's model connections (sota
+   * Enterprise, Phase 110-06): the result then has a Models block with the
+   * variable names (never values). Absent, a 404 (switch off), an ordinary
+   * account or a failed read: no block, never an error.
+   */
+  getProjectModels?: ModelsReader;
+  /** Bound of the connector and models lookups (default 3 s). */
+  lookupTimeoutMs?: number;
 }
 
 const HEALTH_HINT =
@@ -51,7 +71,9 @@ export function registerStatusTool(server: McpServer, client: SotaClient, option
     title: 'Show deployment status',
     description: `Get the current deployment status for a project, including the live host (the project URL from list-projects: https://{slug}.sota.io, or https://{app}.{label}.sota.io on a sota Enterprise account), detected framework, the reason of a failed deployment (including the HTTP status the app answered on its health path, or that nothing answered) and recent deployment history. Deployment statuses: pending (queued), building (build in progress), built (image ready), deploying (starting container + health checks), running (live and healthy), failed (build or health check error), stopped (replaced by newer deployment).
 
-After deploy or redeploy, call this ONCE with wait_for: "finished": it waits on the server until the deployment is running or failed (up to max_wait_seconds, default ${DEFAULT_WAIT_SECONDS}, at most ${MAX_WAIT_SECONDS}) and returns early with retry_after_seconds when it is still building; then call it again the same way. Do not poll in a tight loop.`,
+After deploy or redeploy, call this ONCE with wait_for: "finished": it waits on the server until the deployment is running or failed (up to max_wait_seconds, default ${DEFAULT_WAIT_SECONDS}, at most ${MAX_WAIT_SECONDS}) and returns early with retry_after_seconds when it is still building; then call it again the same way. Do not poll in a tight loop.
+
+On a sota Enterprise account with connectors on, the result also lists the app's connectors: what its sota.connectors.json asks for, what the owner allowed, and under "Still to do (tell the human)" the steps only the owner or an admin can take in the dashboard. With model connections on, it lists the environment variable names the app gets from the account's model connections (values are never shown) and whether a redeploy is needed. With password protection per app on, it names the app's access mode ("Access: company sign-in", "password" or "company sign-in or password"); the owner or an admin changes it in the dashboard, and MCP cannot set or read the password.`,
     inputSchema: {
       project_id: z.string().describe('Project ID (UUID) to check status for. Use list-projects to find the ID'),
       wait_for: z
@@ -73,6 +95,14 @@ After deploy or redeploy, call this ONCE with wait_for: "finished": it waits on 
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   }, async ({ project_id, wait_for, deployment_id, max_wait_seconds }, extra) => {
     const startedAt = Date.now();
+    // Read after the wait, so the block shows the proposal of the deploy
+    // that was waited for (it is recorded before the build).
+    const readConnectors = () => tryReadConnectors(options.getProjectConnectors, project_id, options.lookupTimeoutMs);
+    // The project read (bounded, best effort: a slow or failing read adds nothing).
+    const readProject = () =>
+      typeof (client as Partial<SotaClient>).getProject === 'function'
+        ? settleWithin(client.getProject(project_id), options.lookupTimeoutMs ?? LOOKUP_TIMEOUT_MS)
+        : Promise.resolve(undefined);
     try {
       const waited = await waitForDeployment(client, project_id, deployment_id, {
         maxWaitMs: wait_for === 'finished' ? waitBudgetMs(max_wait_seconds, startedAt) : 0,
@@ -107,6 +137,22 @@ After deploy or redeploy, call this ONCE with wait_for: "finished": it waits on 
           lines.push('', stillRunningHint(deployment.status, waited.waitedMs), `retry_after_seconds: ${RETRY_AFTER_SECONDS}`);
         }
       }
+
+      const [connectorStatus, models, project] = await Promise.all([
+        readConnectors(),
+        tryReadModels(options.getProjectModels, project_id, options.lookupTimeoutMs),
+        readProject(),
+      ]);
+      // Phase 111-07: the app's access mode (company sign-in, password or
+      // both), read only; present only for an Enterprise app while password
+      // protection is switched on.
+      const access = accessLine(project as { enterprise_access?: EnterpriseAccess } | undefined);
+      if (access) lines.push('', access);
+      const block = connectorsBlock(connectorStatus, deployment.id);
+      if (block) lines.push('', block);
+      // The newest deployment decides whether "call redeploy" fits (review 2).
+      const modelLines = modelsBlock(models, { deploymentStatus: deployments[0]?.status as string | undefined });
+      if (modelLines) lines.push('', modelLines);
 
       const others = deployments.filter((d) => d.id !== deployment.id);
       if (others.length > 0) {

@@ -86,9 +86,9 @@ export function registerProjectTools(server: McpServer, client: SotaClient, opti
     // only when the project was created in that account.
     const described = account ? (account.acting_for?.account_user_id ?? account.user_id) : undefined;
     if (account?.enterprise && (!created || created.user_id === described)) {
-      text += `\n\nThis is a sota Enterprise app: follow the Enterprise contract from get-account (no own login, identity headers, GET /health and GET / answer without identity).\n\n${enterpriseNextSteps(account, projectUrl(project))}`;
+      text += `\n\nThis is a sota Enterprise app: follow the Enterprise contract from get-account (no own login, identity headers, GET /health answers without identity).\n\n${enterpriseNextSteps(account, projectUrl(project))}`;
     } else if (created?.enterprise) {
-      text += '\n\nThis is a sota Enterprise app: follow the Enterprise contract from get-account (no own login, identity headers, GET /health and GET / answer without identity).';
+      text += '\n\nThis is a sota Enterprise app: follow the Enterprise contract from get-account (no own login, identity headers, GET /health answers without identity).';
     }
     return {
       content: [

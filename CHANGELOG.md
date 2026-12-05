@@ -1,6 +1,19 @@
-# Changelog — @sota-io/mcp
+# Changelog: @sota-io/mcp
 
-## 1.11.0 — 2026-11-27
+## 1.12.0 (2026-12-05)
+
+- **Connectors for sota Enterprise apps (being rolled out, not available yet).** A claude.ai artifact that uses connectors (`window.claude.use("mcp")`) can become a sota Enterprise app with its calls unchanged. `get-account` and the `enterprise-app-checklist` prompt carry the rules for the conversion (load `/.sota/claude.js`, write `sota.connectors.json`, deploy as a static app, what to tell the person) only when `GET /v1/account` answers `connectors_enabled: true`; an Enterprise account without it gets one line saying connectors are not switched on yet. The server instructions point artifacts with connectors to `get-account`.
+- New tool **`get-connectors`** (read-only): an app's connector status from `GET /v1/projects/{id}/connectors`: what its `sota.connectors.json` asks for, any problems sota found in the file, what the owner allowed, and under "Still to do (tell the human)" the owner's remaining steps.
+- `get-status` and `deploy` (after a finished wait) print the same **Connectors** block for an Enterprise app. With connectors off (the route answers 404) or a slow or failing read, nothing is added and nothing fails.
+- The `deploy` description names `sota.connectors.json` and that the file asks but never grants anything. The Enterprise sign-out rule now says that every path under `/.sota/` belongs to sota (the sign-in and connectors).
+- **Language models with the company's own provider keys (sota Enterprise; being rolled out, not available yet).** The owner or an admin stores the company's provider keys once per account (dashboard → Enterprise → Models) and every app gets them as environment variables at its next deploy or redeploy. When `GET /v1/account` answers `models_enabled: true`, `get-account` lists the account's connections ("Language models (from the account)": provider, default model, key test state and the variable names an app gets, never a key), or, without a connection, where the owner adds one; `get-account` and the `enterprise-app-checklist` prompt then carry the rules (`MODEL_RULES`: never ask the user for a provider key when the account has a connection, read the model id from `ANTHROPIC_MODEL` and the others, `SOTA_MODELS`, an app's own variable wins, usage and cost are in the provider's console, what is not supported yet). With the switch off, nothing about models is shown.
+- `get-status` and `deploy` (after a finished wait) print a **Models** block for an Enterprise app (`GET /v1/projects/{id}/models`): the variable names the app gets from the account, the names it overrides with its own variable, whether they are in the running app or come at the next deploy, and "Redeploy needed" with the reasons. A 404 (switch off) or a failed read adds nothing.
+- `get-env` lists the account's variables of an app by name under "From the account (values are never shown)" and marks an app variable that overrides one; `get-env` with `key` (and `reveal`) for such a name answers that the value comes from the account's connection and is never shown through sota. `set-env` says that an app variable of the same name overrides the account's provider key, and its result notes it for those names.
+- The server instructions gain one sentence: when `get-account` lists model connections, never ask the user for a provider key; if none exists, tell the owner to add one on Enterprise → Models.
+- **Password protection per sota Enterprise app.** The owner or an admin can protect an app with one shared password instead of the company sign-in, in the sota dashboard (the app's Access tab). MCP only reads the mode: `get-status` and `deploy` print "Access: company sign-in", "Access: password" or "Access: company sign-in or password" when `GET /v1/projects/{id}` carries `enterprise_access` (only while sota has the feature switched on). No tool sets or reads a password: it would end up in the chat transcript. `get-account` says so for an Enterprise account and links https://sota.io/docs/enterprise/app-password.
+- Contract (Enterprise contract in `get-account` and the checklist prompt, server instructions, `deploy` rules, docs): **password visitors are not a person.** "With X-Sota-Access-Method: password the visitor is whoever holds the app's shared password, not a person: the app gets no X-Sota-Access-User-Id, e-mail or name. Serve the view meant for everyone with the password, or refuse; never invent a user. X-Sota-Access-Method: sso means a signed-in person with the usual headers." An app that accepts password visitors must not answer 401 to them only because the user id is missing; the fail-closed rule stays as it is for the company sign-in.
+
+## 1.11.0 (2026-11-27)
 
 - **Admins create apps in the account they are admin of.** `create-project` works for an admin of a sota Enterprise account with their team key (local server), their own sign-in through the hosted connector, or the dashboard: the new app belongs to the account, gets the account's address (`https://<app>.<label>.sota.io`), runs on the account's own server and counts against the account's app limit. Developers still cannot create apps; they get a plain answer naming whom to ask. Needs a sota API with this rule; against an older one the create is refused as before.
 - `create-project` takes an optional `account`: the account's label (`get-account` lists where you can create), or `own` for your own account. A team key always creates in its own account. When you can create in more than one account and leave `account` out, the tool answers with the choices.
@@ -8,7 +21,7 @@
 - `get-account` tells an admin that they can create apps in the account, and a developer to ask an admin or the owner.
 - Corrected access text: a new Enterprise app opens right away for people approved with "All apps, including new ones"; nobody else can open it until it is ticked under Users & access. The `create-project` result says which case applies (with the number of such people), and the next steps, instructions and checklist no longer say that nobody can open a new app.
 
-## 1.10.0 — 2026-11-27
+## 1.10.0 (2026-11-27)
 
 - **Team keys for colleagues on a sota Enterprise account.** The account owner invites colleagues as **developer** or **admin** (dashboard → Team). After accepting the invitation, a colleague creates a **team key** in the dashboard (Team keys) and starts the local server with it: `SOTA_API_KEY=<team key> npx -y @sota-io/mcp`. A team key works only on the apps the account shares with that person, with their current role, and expires 90 days after it was created. The hosted connector (`https://mcp.sota.io/mcp`) works for colleagues with their own sign-in, without a key.
 - **`get-account` names who you are working as.** With a team key or a colleague's sign-in it says "You are developer|admin of the "<label>" account (all its apps | the apps shared with you)", that the limits shown are that account's, and, for a team key, the date it expires. `list-projects` marks shared apps "shared by <label>, you are developer|admin". Before, a colleague saw the account's plan without being told it was someone else's account.
@@ -16,7 +29,7 @@
 - **Readable errors for a team key that stopped working.** When a team key expired, was revoked, or the person's access to the account ended, every tool now shows the platform's plain message (for example "This sota team key ("laptop") no longer works: it was revoked, or your access to the account that shared its apps with you ended. Ask an admin of that account.") instead of "invalid API key". `get-account` shows that message without HTTP details. The message names neither the account nor why the access ended. Needs a sota API with that answer; against an older one the error stays "invalid API key".
 - Contract (server instructions, `get-account`, the checklist prompt, docs): **the platform does not support calls between apps.** The names of other apps do not resolve inside an app; a direct call to another app by its address is unsupported, skips the sign-in and can carry any identity header, so never treat it as a signed-in user. Apps that need the same code get it built into each app; apps that need each other's data belong in one app. (Before: "authenticate app-to-app calls with your own shared secret".)
 
-## 1.9.0 — 2026-11-26
+## 1.9.0 (2026-11-26)
 
 - **Behaviour change on the hosted server: sign-in when the connector is added.** `https://mcp.sota.io/mcp` now answers every request without a credential, `initialize` and `tools/list` included, with `401` and `WWW-Authenticate: Bearer resource_metadata="https://mcp.sota.io/.well-known/oauth-protected-resource/mcp", scope="profile email"`. Up to 1.8.0 it answered discovery anonymously and asked for sign-in only on the first protected tool call, so a connector added with "sign in when needed" (seen in Claude Desktop on Windows) connected without ever showing the sign-in. Connectors that already signed in keep working; one added without a sign-in now shows **Connect**.
 - New endpoint `https://mcp.sota.io/mcp/signup` keeps the 1.8.0 behaviour (anonymous `initialize`, `tools/list`, prompts and `create_account`; 401 on other tools) for sign-up from inside a chat. `create_account` now names `https://mcp.sota.io/mcp` as the connector URL for the new account.
@@ -29,7 +42,7 @@
 - Every tool has a human `title` (Claude shows it, the Connectors Directory requires it); a test fails for a tool without a title or without all four annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), on the hosted server and on stdio.
 - API keys (`Authorization: Bearer sota_…`) and the local stdio server are unchanged.
 
-## 1.8.0 — 2026-11-26
+## 1.8.0 (2026-11-26)
 
 - New source tools for projects whose source sota keeps (needs sota-api with source storage; storage is off unless it is switched on for the project, then a tool answers `source_storage_off`): `get-project-guide`, `list-source`, `read-source`, `search-source`, `get-changes` (read only), `edit-source`, `write-source`, `discard-changes` (a server-side working copy on top of the running deployment) and `deploy-changes` (builds the working copy through the normal build queue and health gate; the previous version keeps serving and `rollback` works as before). Secret-looking files (`.env*`, private keys and the like) are listed but never returned. File content comes back wrapped as data, not instructions.
 
@@ -40,7 +53,7 @@
 - Failed health checks name what the app answered (needs sota-api with the matching change): for example `last probe: GET /health answered HTTP 500`, `connection refused`, `no answer within 5 s`, or `the container exited with code 1`. No response bodies.
 - Contract (`get-account`, the checklist prompt, server instructions, docs): users are keyed on `X-Sota-Access-User-Id`, the e-mail is for display; a recommended roles pattern (a roles table keyed by user id, first admin seeded from `ADMIN_EMAILS`); PgBouncer driver settings tested against the platform's PgBouncer (psycopg 3, asyncpg, SQLAlchemy, node-postgres, postgres.js, pgx, Prisma); access changes reach the sign-in within about 15 seconds.
 
-## 1.7.1 — 2026-11-25
+## 1.7.1 (2026-11-25)
 
 - **`npx -y @sota-io/mcp` starts the server.** npx runs the executable named after the unscoped package name (`mcp`), and no published version (1.0.0 to 1.7.0) had one, so the documented command stopped with "could not determine executable to run". The package now has a bin entry `mcp` that runs the stdio server (same file as `sota-mcp`); `sota-mcp` and `sota-mcp-http` stay. With 1.0.0 to 1.7.0 use the long form `npx -y -p @sota-io/mcp@<version> sota-mcp`.
 - A global install (`npm install -g @sota-io/mcp`) now also puts a command called `mcp` on the PATH. It can shadow another tool named `mcp`; `sota-mcp` remains the unambiguous name.
@@ -48,7 +61,7 @@
 - Hosted server: the default list of accepted JWT issuers (used only when `SUPABASE_JWT_ISSUERS` is unset) is now `https://auth.sota.io/auth/v1` alone; the issuer of the former hosted auth project is no longer accepted by default.
 - Housekeeping in the published sources: internal planning references, a private network address and a former test project id removed from comments and tests.
 
-## 1.7.0 — 2026-11-25
+## 1.7.0 (2026-11-25)
 
 - New tool `get-account` (read-only): plan limits, whether the account is a sota Enterprise account (company label, app address `https://<app>.<label>.sota.io`, app count, sign-in connection status, link to Users & access) and the build contract every app must follow. Needs sota-api with `GET /v1/account`; against an older API it returns the contract without account facts.
 - Server instructions on connect, and the prompt `enterprise-app-checklist`, state the same contract: one container, `PORT`, the health gate without identity headers, the database through PgBouncer in transaction mode, uploads, and for Enterprise the identity headers, fail-closed rule and who can open the app.
@@ -59,7 +72,7 @@
 - The account and project lookups that add the app URL and the Enterprise next steps to `deploy` and `create-project` results give up after 3 seconds; the result never waits for or fails on them.
 - Tool texts corrected: the database is created on the first deploy, not at project creation; `set-env` values are not available at build time; `get-logs` has no runtime logs.
 
-## 1.6.0 — 2026-11-18
+## 1.6.0 (2026-11-18)
 
 - Deploy packs the source with an explicit file list, so the result is the same on GNU tar, bsdtar (macOS, Windows) and BusyBox tar (Alpine). On BusyBox the deploy used to fail with "unrecognized option: null".
 - Local and secret env files (`.env`, `.env.local`, `.env.*.local`, `.envrc`) are never part of an upload, at any depth and in every mode. `.git`, `node_modules` and `.DS_Store` stay out as before.
@@ -68,6 +81,6 @@
 - The server reports its real package version, and `/health` on the hosted server reports commit and build time.
 - No e-mail addresses in server logs.
 
-## 1.5.0 — 2026-05-19
+## 1.5.0 (2026-05-19)
 
 - Deploy from inline `files` or a `git_url`, next to the directory mode.

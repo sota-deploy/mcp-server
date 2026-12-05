@@ -44,6 +44,9 @@ import { registerAccountTool, registerChecklistPrompt } from './tools/account.js
 import { registerSourceTools } from './tools/source.js';
 import { sourceApi } from './lib/source-api.js';
 import { accountReader } from './lib/account.js';
+import { connectorsReader } from './lib/connectors.js';
+import { modelsReader } from './lib/models.js';
+import { registerConnectorsTool } from './tools/connectors.js';
 import { SERVER_INSTRUCTIONS } from './lib/guide.js';
 import { BUSY_RETRY_SECONDS, LARGE_BODIES } from './lib/upload-gate.js';
 
@@ -487,15 +490,18 @@ async function handleMcpRequest(req: Request, res: Response, path: string, mode:
   registerCreateAccountTool(server);
   const client = new SotaClient({ apiKey: apiKey || 'anonymous', baseUrl: SOTA_API_URL });
   const readAccount = accountReader(SOTA_API_URL, apiKey || 'anonymous');
+  const getProjectConnectors = connectorsReader(SOTA_API_URL, apiKey || 'anonymous');
+  const getProjectModels = modelsReader(SOTA_API_URL, apiKey || 'anonymous');
   registerAccountTool(server, readAccount);
-  registerChecklistPrompt(server);
+  registerChecklistPrompt(server, readAccount);
   registerProjectTools(server, client, { readAccount });
-  registerDeployTool(server, client, { hosted: true, readAccount });
+  registerDeployTool(server, client, { hosted: true, readAccount, getProjectConnectors, getProjectModels });
   registerLogsTool(server, client);
-  registerEnvTools(server, client);
+  registerEnvTools(server, client, { getProjectModels });
   registerRollbackTool(server, client);
   registerRedeployTool(server, client);
-  registerStatusTool(server, client);
+  registerStatusTool(server, client, { getProjectConnectors, getProjectModels });
+  registerConnectorsTool(server, getProjectConnectors);
   registerSourceTools(server, sourceApi(SOTA_API_URL, apiKey || 'anonymous'));
   registerDomainTools(server, client);
 
