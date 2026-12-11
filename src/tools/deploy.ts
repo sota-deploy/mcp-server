@@ -358,7 +358,7 @@ function registerLocalDeployTool(server: McpServer, client: SotaClient, options:
         .string()
         .optional()
         .describe(
-          'Absolute path to a local directory. Defaults to the current working directory when no other mode is given. Mutually exclusive with files and git_url.',
+          'Absolute path to a local directory (Windows paths such as C:\\Users\\me\\app work; no sota CLI needed). Defaults to the current working directory when no other mode is given. Mutually exclusive with files and git_url.',
         ),
       ...WAIT_SCHEMA,
     },

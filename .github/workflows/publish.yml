@@ -13,14 +13,19 @@ permissions:
   contents: read
   id-token: write
 
+# Actions are pinned by commit SHA (the same SHAs as the sota.io monorepo CI);
+# checkout leaves no token in .git, setup-node writes no dependency cache.
 jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          package-manager-cache: false
           node-version: 24
           registry-url: https://registry.npmjs.org
 

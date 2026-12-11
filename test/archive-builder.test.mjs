@@ -6,12 +6,37 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
+import { execFileSync, execSync } from 'node:child_process';
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 const builder = await import('../dist/lib/archive-builder.js');
+
+// Lists archives. Windows: its own bsdtar, not the GNU tar of Git for
+// Windows that can come first on PATH (it reads C:\... as a remote host).
+const TAR = process.platform === 'win32'
+  ? join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe')
+  : 'tar';
+
+// NTFS and APFS ignore case: ".env.production" and ".Env.Production" are
+// one file there, so the case variants of a name can only be checked on a
+// case-sensitive file system.
+const caseSensitiveFs = (() => {
+  const dir = mkdtempSync(join(tmpdir(), 'sota-case-'));
+  try {
+    writeFileSync(join(dir, 'a'), '');
+    return !existsSync(join(dir, 'A'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+})();
+/** Names as the file system keeps them: later case variants of a name dropped. */
+const distinctOnFs = (names) => {
+  if (caseSensitiveFs) return names;
+  const seen = new Set();
+  return names.filter((n) => !seen.has(n.toLowerCase()) && seen.add(n.toLowerCase()));
+};
 
 const {
   archiveFromFiles,
@@ -42,7 +67,7 @@ test('archiveFromFiles round-trips through tar -tzf', () => {
   try {
     const arch = join(tmp, 'out.tar.gz');
     writeFileSync(arch, buf);
-    const listing = execSync(`tar -tzf ${arch}`).toString();
+    const listing = execFileSync(TAR, ['-tzf', arch]).toString().replace(/\r/g, '');
     assert.match(listing, /(^|\n)\.\/index\.js(\n|$)/);
     assert.match(listing, /nested\/file\.txt/);
   } finally {
@@ -122,7 +147,7 @@ function tarListing(buf) {
   try {
     const arch = join(tmp, 'out.tar.gz');
     writeFileSync(arch, buf);
-    return execSync(`tar -tzf ${arch}`).toString().split('\n').filter(Boolean);
+    return execFileSync(TAR, ['-tzf', arch]).toString().split(/\r?\n/).filter(Boolean);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -187,7 +212,7 @@ test('archiveFromDirectory drops local .env files at any depth and keeps committ
       assert.ok(!/(^|\/)(node_modules|\.git)(\/|$)/.test(entry), `archive contains ${entry}`);
       assert.notEqual(base, '.DS_Store', `archive contains ${entry}`);
     }
-    for (const want of ['./package.json', './apps/web/index.js', './src/env.ts', ...KEPT_ENV.map((p) => `./${p}`)]) {
+    for (const want of ['./package.json', './apps/web/index.js', './src/env.ts', ...distinctOnFs(KEPT_ENV).map((p) => `./${p}`)]) {
       assert.ok(listing.includes(want), `archive misses ${want}: ${listing.join(', ')}`);
     }
   } finally {
@@ -198,20 +223,24 @@ test('archiveFromDirectory drops local .env files at any depth and keeps committ
 test('archiveFromFiles applies the same .env rule to inline files', () => {
   const files = { 'index.js': 'console.log(1)' };
   for (const rel of EXCLUDED_ENV) files[rel] = 'SECRET=leak';
-  for (const rel of KEPT_ENV) files[rel] = 'NEXT_PUBLIC_X=1';
+  // Names differing only in case are one file on Windows/macOS and refused
+  // there, so send each kept file once per file system.
+  for (const rel of distinctOnFs(KEPT_ENV)) files[rel] = 'NEXT_PUBLIC_X=1';
   const listing = tarListing(archiveFromFiles(files));
   assert.ok(listing.includes('./index.js'));
   assert.ok(!listing.some(isEnvExcludedPath), listing.join(', '));
-  for (const rel of KEPT_ENV) assert.ok(listing.includes(`./${rel}`), `archive misses ${rel}`);
+  for (const rel of distinctOnFs(KEPT_ENV)) assert.ok(listing.includes(`./${rel}`), `archive misses ${rel}`);
 });
 
+// 'junction' only matters on Windows, where it needs no admin rights (Node
+// reports a junction as a symbolic link); elsewhere the type is ignored.
 test('collectEntries does not follow symlinked directories', () => {
   const tmp = mkdtempSync(join(tmpdir(), 'sota-symlink-'));
   const outside = mkdtempSync(join(tmpdir(), 'sota-outside-'));
   try {
     writeFileSync(join(outside, 'secret.txt'), 'x');
     writeFileSync(join(tmp, 'a.txt'), 'x');
-    symlinkSync(outside, join(tmp, 'link'));
+    symlinkSync(outside, join(tmp, 'link'), 'junction');
     const { entries } = collectEntries(tmp);
     assert.deepEqual(entries, ['./a.txt', './link']);
   } finally {
@@ -235,7 +264,7 @@ test('archiveFromDirectory rejects a file path', () => {
 
 // BusyBox tar (the Alpine image of mcp.sota.io) has no --null. A stand-in
 // tar that refuses the option like BusyBox does must still give an archive.
-test('tar without --null (BusyBox): falls back to a newline list', () => {
+test('tar without --null (BusyBox): falls back to a newline list', { skip: process.platform === 'win32' && 'POSIX shell stand-in' }, () => {
   const real = execSync('command -v tar', { shell: '/bin/sh' }).toString().trim();
   const bin = mkdtempSync(join(tmpdir(), 'sota-faketar-'));
   const oldPath = process.env.PATH;
@@ -268,4 +297,21 @@ test('isUnknownNullOption recognises the BusyBox message only', () => {
   assert.equal(builder.isUnknownNullOption({ stderr: Buffer.from('tar: unrecognized option: null\n') }), true);
   assert.equal(builder.isUnknownNullOption({ stderr: Buffer.from("tar: unrecognized option '--null'\n") }), true);
   assert.equal(builder.isUnknownNullOption({ stderr: Buffer.from('tar: ./x: Cannot open: Permission denied\n') }), false);
+});
+
+// Review of PR #328: inline files whose names differ only in case are one file
+// on Windows and macOS; a path may never be both a file and a folder.
+test('archiveFromFiles refuses a file that is also a folder of another entry', () => {
+  for (const files of [{ 'src/x': 'a', 'src/x/y.js': 'b' }, { 'src/x/y.js': 'b', 'src/x': 'a' }]) {
+    assert.throws(() => builder.archiveFromFiles(files), (err) => err.code === 'bad_path' && /both a file and a folder/.test(err.message));
+  }
+});
+
+test('archiveFromFiles treats names differing only in case as one file on case-insensitive systems', () => {
+  const files = { 'a.txt': '1', 'A.txt': '2' };
+  if (process.platform === 'win32' || process.platform === 'darwin') {
+    assert.throws(() => builder.archiveFromFiles(files), (err) => err.code === 'bad_path' && /case is ignored/.test(err.message));
+  } else {
+    assert.ok(builder.archiveFromFiles(files).length > 0);
+  }
 });

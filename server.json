@@ -6,12 +6,12 @@
     "url": "https://github.com/sota-deploy/mcp-server",
     "source": "github"
   },
-  "version": "1.12.0",
+  "version": "1.12.1",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@sota-io/mcp",
-      "version": "1.12.0",
+      "version": "1.12.1",
       "transport": {
         "type": "stdio"
       }

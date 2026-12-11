@@ -1,5 +1,11 @@
 # Changelog: @sota-io/mcp
 
+## 1.12.1 (2026-12-11)
+
+- **Deploy a local folder from Windows.** The local server (`npx -y @sota-io/mcp`) now writes the tar.gz itself on Windows instead of calling `tar.exe`: Windows' own tar read the file list in the ANSI code page (names such as `über-uns.html` failed) and Git for Windows' GNU tar on `PATH` took `C:\...` for a remote host. Entry names always use `/` and UTF-8 (PAX for long or non-ASCII names), folders get 0755, files 0644 (`*.sh` 0755), links are stored without content. Linux and macOS keep the system tar. The `deploy` tool's `directory` takes Windows paths such as `C:\Users\me\app`; no sota CLI is needed.
+- **Inline files (`files`) are checked for Windows.** On Windows a name with `:`, another character Windows refuses, a reserved device name (`CON`, `NUL`, `COM1`, ... with any extension) or a trailing dot or space is refused with a readable error.
+- **Name clashes in inline files are refused.** Two entries whose names differ only in case are refused on Windows and macOS (their file systems would keep one of them), and a path that is both a file and a folder (`a` and `a/b`) is refused on every system. Entries that are always left out (`node_modules`, `.git`, local `.env` files, `*.log` and the like) are skipped before the check and never written.
+
 ## 1.12.0 (2026-12-05)
 
 - **Connectors for sota Enterprise apps (being rolled out, not available yet).** A claude.ai artifact that uses connectors (`window.claude.use("mcp")`) can become a sota Enterprise app with its calls unchanged. `get-account` and the `enterprise-app-checklist` prompt carry the rules for the conversion (load `/.sota/claude.js`, write `sota.connectors.json`, deploy as a static app, what to tell the person) only when `GET /v1/account` answers `connectors_enabled: true`; an Enterprise account without it gets one line saying connectors are not switched on yet. The server instructions point artifacts with connectors to `get-account`.
